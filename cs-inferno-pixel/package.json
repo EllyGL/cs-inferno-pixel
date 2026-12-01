@@ -1,0 +1,27 @@
+{
+  "name": "cs-inferno-pixel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Single-file pixel-art Counter-Strike style FPS (de_inferno) with WebGL + Canvas2D renderers, 5v5 bots, grenades, recoil. Zero runtime dependencies.",
+  "keywords": [
+    "game",
+    "webgl",
+    "canvas",
+    "fps",
+    "counter-strike",
+    "pixel-art",
+    "single-file"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "build": "node tools/build.js",
+    "check": "node tools/smoke_html.js",
+    "test": "node tools/headless.js --frames 900",
+    "test:weapons": "node tools/self_weapons.js",
+    "test:nades": "node tools/self_nades.js",
+    "test:hud": "node tools/self_hud.js",
+    "test:audio": "node tools/self_audio.js",
+    "test:ai": "node tools/self_ai.js",
+    "map:dump": "node tools/headless.js --frames 5 --map"
+  }
+}

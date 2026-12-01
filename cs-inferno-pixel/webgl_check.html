@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>图形能力诊断 — DE_INFERNO_PIXEL</title>
+<style>
+  html,body{margin:0;background:#0b0e14;color:#dfe6ef;font-family:Consolas,"Microsoft YaHei",monospace;}
+  .wrap{max-width:900px;margin:0 auto;padding:28px 22px 60px;}
+  h1{font-size:22px;letter-spacing:3px;color:#cfe8a8;margin:0 0 4px;}
+  .sub{color:#7f8b9a;font-size:13px;margin-bottom:18px;}
+  .banner{border-radius:4px;padding:16px 18px;font-size:16px;font-weight:bold;margin:14px 0 20px;border:1px solid;}
+  .ok{background:#12301c;border-color:#2e7d4f;color:#8ef0b0;}
+  .warn{background:#332a12;border-color:#8a6f24;color:#ffd977;}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;}
+  td{border-bottom:1px solid #1d2430;padding:7px 8px;vertical-align:top;}
+  td:first-child{color:#93a2b4;width:220px;}
+  code{background:#151b26;padding:1px 6px;border-radius:3px;color:#bfe3ff;}
+  h2{font-size:15px;color:#ffe8a8;margin:22px 0 8px;letter-spacing:1px;}
+  ol{font-size:13px;line-height:1.85;color:#c7d1dc;padding-left:22px;}
+  a{color:#7ec8ff;}
+  .foot{margin-top:26px;font-size:12px;color:#66707d;border-top:1px solid #1d2430;padding-top:12px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>图形能力诊断</h1>
+  <div class="sub">DE_INFERNO_PIXEL · 判断你的浏览器能否用 WebGL，以及游戏该怎么跑</div>
+  <div id="banner" class="banner warn">检测中…</div>
+  <table id="tbl"></table>
+  <h2>如果 WebGL 不可用，按顺序试：</h2>
+  <ol>
+    <li><b>打开真正的“硬件加速”开关</b>：地址栏输入 <code>edge://settings/system</code> → 页面上方找 <b>「使用图形加速（如可用）」</b>（不是“启用电脑游戏加速”，那只是省 CPU 的模式）→ 打开 → <b>彻底退出 Edge 所有窗口</b>后重新打开。</li>
+    <li>打开 <code>edge://gpu</code>，看 “WebGL” / “WebGL2” 一行：<br>显示 <i>Hardware accelerated（硬件加速）</i> 才代表正常；显示 <i>Software only / Disabled</i> 说明被禁用。</li>
+    <li>如果 <code>edge://gpu</code> 里写 GPU 被 blocklist 或不支持：地址栏 <code>edge://flags</code> → 搜索 <code>swiftshader</code> → 把 <b>Override software rendering list</b> 和 <b>Unsafe SwiftShader</b> 设为 <b>Enabled</b> → 重启 Edge。这样没有显卡也能用软件 WebGL。</li>
+    <li>远程桌面 / 虚拟机 / 无显卡驱动环境常常拿不到 WebGL：更新显卡驱动，或直接在物理机的正常桌面会话里打开。</li>
+    <li><b>不折腾也能玩</b>：本游戏内置 Canvas2D 软件渲染兼容模式，WebGL 不可用时会自动启用——直接双击 <code>cs_inferno.html</code> 即可；也可以在其地址后加 <code>?render=2d</code> 强制兼容模式。</li>
+  </ol>
+  <h2>把下面这段复制给我，可以帮你定位</h2>
+  <pre id="copy" style="background:#10151d;border:1px solid #1d2430;padding:12px;font-size:12px;color:#a9c4dd;white-space:pre-wrap;"></pre>
+  <div class="foot">此页面不联网、不上传任何数据，只在本地检测。</div>
+</div>
+<script>
+(function () {
+  var rows = [], info = {};
+  function add(k, v) { rows.push('<tr><td>' + k + '</td><td>' + v + '</td></tr>'); }
+
+  info.ua = navigator.userAgent;
+  var brands = '';
+  try { brands = (navigator.userAgentData && navigator.userAgentData.brands || []).map(function (b) { return b.brand + ' ' + b.version; }).join(', '); } catch (e) { }
+  add('浏览器', info.ua);
+  if (brands) add('品牌信息', brands);
+
+  var has1 = !!window.WebGLRenderingContext, has2 = !!window.WebGL2RenderingContext;
+  add('WebGLRenderingContext 存在', has1 ? '是' : '<b style="color:#ff9b8a">否（浏览器层面禁用了 WebGL）</b>');
+  add('WebGL2 支持声明', has2 ? '是' : '否');
+
+  var gl = null, gl2 = null, err = '';
+  var c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  try { gl = c.getContext('webgl') || c.getContext('experimental-webgl'); } catch (e) { err += 'webgl: ' + e.message + ' '; }
+  var c2 = document.createElement('canvas');
+  try { gl2 = c2.getContext('webgl2'); } catch (e) { err += 'webgl2: ' + e.message + ' '; }
+  add('getContext("webgl")', gl ? '<b style="color:#8ef0b0">成功</b>' : '<b style="color:#ff9b8a">失败</b>');
+  add('getContext("webgl2")', gl2 ? '成功' : '失败（不影响，游戏用 WebGL1）');
+  if (err) add('异常信息', err);
+
+  var renderer = '', vendor = '', maxTex = '';
+  var g = gl || gl2;
+  if (g) {
+    try {
+      var ext = g.getExtension('WEBGL_debug_renderer_info');
+      renderer = ext ? g.getParameter(ext.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER);
+      vendor = ext ? g.getParameter(ext.UNMASKED_VENDOR_WEBGL) : g.getParameter(g.VENDOR);
+      maxTex = g.getParameter(g.MAX_TEXTURE_SIZE);
+    } catch (e) { }
+    add('GL_RENDERER', renderer || '(未知)');
+    add('GL_VENDOR', vendor || '(未知)');
+    add('MAX_TEXTURE_SIZE', maxTex || '?');
+    info.glRenderer = renderer;
+  }
+
+  // quick functional test: clear + read pixel
+  var works = false;
+  if (g) {
+    try {
+      g.clearColor(0.2, 0.9, 0.3, 1); g.clear(g.COLOR_BUFFER_BIT);
+      var px = new Uint8Array(4);
+      g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px);
+      works = (px[1] > 150 && px[0] < 120);
+      add('实际绘制测试', works ? '<b style="color:#8ef0b0">通过</b>' : '<b style="color:#ffd977">返回像素异常</b>');
+    } catch (e) { add('实际绘制测试', '异常: ' + e.message); }
+  }
+
+  var banner = document.getElementById('banner');
+  if (works) {
+    banner.className = 'banner ok';
+    banner.innerHTML = '✅ WebGL 可用 —— 游戏会自动使用 WebGL 渲染（完整画面）。直接打开 cs_inferno.html 即可。';
+  } else {
+    banner.className = 'banner warn';
+    banner.innerHTML = '⚠️ WebGL 不可用 —— 游戏会自动使用 Canvas2D 兼容渲染（可正常玩，画面略简）。<br>想用 WebGL 请按下面的步骤开启硬件加速，或开启 SwiftShader。';
+  }
+  if (navigator.userAgent.indexOf('Remote') >= 0) add('提示', '检测到远程会话，远程桌面下通常没有 GPU 加速。');
+
+  document.getElementById('tbl').innerHTML = rows.join('');
+  var dump = 'DE_INFERNO 图形诊断\n' +
+    'webgl=' + (works ? 'OK' : 'FAIL') + ' webgl2=' + (gl2 ? 'OK' : 'FAIL') +
+    ' renderer=' + (renderer || 'n/a') + ' vendor=' + (vendor || 'n/a') + '\n' + info.ua;
+  document.getElementById('copy').textContent = dump;
+})();
+</script>
+</body>
+</html>
