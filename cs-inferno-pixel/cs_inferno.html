@@ -925,6 +925,7 @@ var Engine = CS.Engine = {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     this.stats.draws += L.length;
+    this._billList.length = 0;
   },
 
   _flushBeams: function () {
@@ -962,6 +963,7 @@ var Engine = CS.Engine = {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     this.stats.draws += L.length;
+    this._beamList.length = 0;
   },
 
   /* draw viewmodel: use view-space coords. Call after beginViewmodel() */
@@ -974,6 +976,14 @@ var Engine = CS.Engine = {
     this.programs.box._ready = false;
   },
   endViewmodel: function () { this.viewmodelMode = false; this.programs.box._ready = false; },
+
+  /* Draw translucent world effects (smoke, fire, C4 beacon, particles, tracers)
+     NOW, while the world depth buffer is still intact — otherwise they would be
+     rendered after the viewmodel pass cleared depth and would show through walls. */
+  flushTransparent: function () {
+    this._flushBillboards();
+    this._flushBeams();
+  },
 
   endFrame: function (flash, tintColor) {
     this._flushBillboards();
@@ -1571,6 +1581,10 @@ var E = CS.Engine2D = {
     resetList(this.vmList);
   },
   endViewmodel: function () { this.viewmodelMode = false; },
+
+  /* 2D has no depth buffer: billboards are merged into the opaque painters queue
+     in endFrame(), so this is a no-op (kept for API parity with the WebGL engine) */
+  flushTransparent: function () { },
 
   endFrame: function (flash, tintColor) {
     var ctx = this.ctx;
@@ -5758,6 +5772,24 @@ N.activeSmokes = function () { return smokes; };
 N.activeFires = function () { return fires; };
 /* debug/headless accessor — live projectile objects */
 N.activeProjectiles = function () { return live; };
+
+/* QA helper: spawn a fully grown smoke cloud at a world position (dev only,
+   used by the game's ?smokeat= debug URL parameter to verify depth ordering) */
+N.debugSmokeAt = function (pos) {
+  if (!pos) return;
+  var t = (CS.Game && CS.Game.time) || 0;
+  var gy = groundUnder(pos);
+  var y = (isFinite(gy) && gy > pos.y - 6) ? gy : pos.y;
+  smokes.push({
+    pos: { x: pos.x, y: y, z: pos.z },
+    radius: SMOKE_RADIUS,
+    maxRadius: SMOKE_RADIUS,
+    born: t - 1,
+    until: t + SMOKE_LIFE,
+    nextHiss: t + 0.35,
+    seed: 3.7
+  });
+};
 
 N.sightBlocked = function (a, b) {
   if (!a || !b || !smokes.length) return false;
@@ -10153,6 +10185,13 @@ var Game = CS.Game = {
       }, 450);
       var ffm = /[?&]ff=([\d.]+)/.exec(q);
       if (ffm) setTimeout(function () { try { selfA.fastForward(+ffm[1]); } catch (e) { } }, 220);
+      // QA: spawn a smoke cloud at a world position (tests depth-ordered effects)
+      var smm = /[?&]smokeat=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)/.exec(q);
+      if (smm) setTimeout(function () {
+        try {
+          if (CS.Nades && CS.Nades.debugSmokeAt) CS.Nades.debugSmokeAt({ x: +smm[1], y: +smm[2], z: +smm[3] });
+        } catch (e) { }
+      }, 640);
       // QA: fake a planted C4 at a world position (tests depth-ordered effects)
       var c4m = /[?&]c4at=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)/.exec(q);
       if (c4m) setTimeout(function () {
@@ -11301,6 +11340,9 @@ var Game = CS.Game = {
 
     if (CS.Nades) this._safe('Nades.draw', function () { CS.Nades.draw(); });
     if (CS.Particles) CS.Particles.draw(E);
+    // translucent effects must be drawn WHILE the world depth buffer still exists,
+    // otherwise smoke / C4 beacon / tracers would render through walls
+    if (E.flushTransparent) E.flushTransparent();
 
     // viewmodel
     var p = this.player;

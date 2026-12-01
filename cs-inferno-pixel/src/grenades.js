@@ -698,6 +698,24 @@ N.activeFires = function () { return fires; };
 /* debug/headless accessor — live projectile objects */
 N.activeProjectiles = function () { return live; };
 
+/* QA helper: spawn a fully grown smoke cloud at a world position (dev only,
+   used by the game's ?smokeat= debug URL parameter to verify depth ordering) */
+N.debugSmokeAt = function (pos) {
+  if (!pos) return;
+  var t = (CS.Game && CS.Game.time) || 0;
+  var gy = groundUnder(pos);
+  var y = (isFinite(gy) && gy > pos.y - 6) ? gy : pos.y;
+  smokes.push({
+    pos: { x: pos.x, y: y, z: pos.z },
+    radius: SMOKE_RADIUS,
+    maxRadius: SMOKE_RADIUS,
+    born: t - 1,
+    until: t + SMOKE_LIFE,
+    nextHiss: t + 0.35,
+    seed: 3.7
+  });
+};
+
 N.sightBlocked = function (a, b) {
   if (!a || !b || !smokes.length) return false;
   var t = nowTime();

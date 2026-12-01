@@ -895,6 +895,7 @@ var Engine = CS.Engine = {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     this.stats.draws += L.length;
+    this._billList.length = 0;
   },
 
   _flushBeams: function () {
@@ -932,6 +933,7 @@ var Engine = CS.Engine = {
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     this.stats.draws += L.length;
+    this._beamList.length = 0;
   },
 
   /* draw viewmodel: use view-space coords. Call after beginViewmodel() */
@@ -944,6 +946,14 @@ var Engine = CS.Engine = {
     this.programs.box._ready = false;
   },
   endViewmodel: function () { this.viewmodelMode = false; this.programs.box._ready = false; },
+
+  /* Draw translucent world effects (smoke, fire, C4 beacon, particles, tracers)
+     NOW, while the world depth buffer is still intact — otherwise they would be
+     rendered after the viewmodel pass cleared depth and would show through walls. */
+  flushTransparent: function () {
+    this._flushBillboards();
+    this._flushBeams();
+  },
 
   endFrame: function (flash, tintColor) {
     this._flushBillboards();

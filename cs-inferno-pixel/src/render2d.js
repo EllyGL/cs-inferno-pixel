@@ -520,6 +520,10 @@ var E = CS.Engine2D = {
   },
   endViewmodel: function () { this.viewmodelMode = false; },
 
+  /* 2D has no depth buffer: billboards are merged into the opaque painters queue
+     in endFrame(), so this is a no-op (kept for API parity with the WebGL engine) */
+  flushTransparent: function () { },
+
   endFrame: function (flash, tintColor) {
     var ctx = this.ctx;
     // 1) big flat slabs (floors / ceilings / roofs) form the base layer

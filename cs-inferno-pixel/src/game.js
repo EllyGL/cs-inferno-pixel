@@ -118,6 +118,13 @@ var Game = CS.Game = {
       }, 450);
       var ffm = /[?&]ff=([\d.]+)/.exec(q);
       if (ffm) setTimeout(function () { try { selfA.fastForward(+ffm[1]); } catch (e) { } }, 220);
+      // QA: spawn a smoke cloud at a world position (tests depth-ordered effects)
+      var smm = /[?&]smokeat=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)/.exec(q);
+      if (smm) setTimeout(function () {
+        try {
+          if (CS.Nades && CS.Nades.debugSmokeAt) CS.Nades.debugSmokeAt({ x: +smm[1], y: +smm[2], z: +smm[3] });
+        } catch (e) { }
+      }, 640);
       // QA: fake a planted C4 at a world position (tests depth-ordered effects)
       var c4m = /[?&]c4at=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)/.exec(q);
       if (c4m) setTimeout(function () {
@@ -1266,6 +1273,9 @@ var Game = CS.Game = {
 
     if (CS.Nades) this._safe('Nades.draw', function () { CS.Nades.draw(); });
     if (CS.Particles) CS.Particles.draw(E);
+    // translucent effects must be drawn WHILE the world depth buffer still exists,
+    // otherwise smoke / C4 beacon / tracers would render through walls
+    if (E.flushTransparent) E.flushTransparent();
 
     // viewmodel
     var p = this.player;
