@@ -680,7 +680,9 @@ function pushNode(x, z, y, nm, site, force) {
 var MANUAL = [
   [6, -25, 0, 't spawn', null], [-9, 22, 0, 'ct spawn', null],
   [24, 14, 0, 'a site', 'A'], [-25, -3, 0, 'b site', 'B'],
-  [-17.25, -6.5, 0, 'banana', null], [-17.5, 2, 0, 'arch', null],
+  [-17.25, -6.5, 0, 'banana', null],
+  /* Keep the Arch doorway waypoint on the clear side of the B-site low wall. */
+  [-17.5, 1.25, 0, 'arch', null],
   [-28, 3.5, 0, 'ruins', null], [-20.5, 3.5, 0, 'construction', null],
   [22, 8, 0, 'a site', 'A'], [28.5, 8.5, 0, 'boiler', null],
   [13, 14.5, -2.2, 'pit', null], [15.8, 14.2, -1.1, 'pit', null], [16.85, 14.2, 0, 'pit', null],

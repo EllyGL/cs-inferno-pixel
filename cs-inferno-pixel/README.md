@@ -61,7 +61,7 @@
 - **5 v 5**：你 + 4 名 CT 队友 AI vs 5 名 T 敌人 AI，地图为 de_inferno 复刻布局：
   A/B 包点、香蕉道、中路、Top Mid、Arch、A 小、公寓/阳台、坑、墓地、锅炉房、废墟/工地。
 - **回合**：冻结 3s → 1:55 战斗；炸弹 40s；拆包 10s（拆弹器 5s）。
-  团灭 / 炸弹爆炸 / 拆包 / 超时判定胜负；**先到 16 分**获胜。
+  团灭 / 炸弹爆炸 / 拆包 / 超时判定胜负；已下包时，即使 T 方团灭，CT 仍需拆包。**先到 16 分**获胜。
 - **经济**：初始 $800，上限 $16000；击杀 +$300（AWP +$600，刀 +$900）、
   胜 +$3250、连败补偿 $1400–3400、下包/拆包 +$300。
 - **武器**：Glock-18 / USP-S / P250 / 沙漠之鹰 / MP9 / MAC-10 / AK-47 / M4A4 / Nova / AWP / 刀。
@@ -133,7 +133,13 @@ node tools/headless.js --frames 5 --map   # 导出 tools/map.json
 python tools/preview_map.py               # 俯视地图 PNG
 node tools/self_weapons.js                # 武器/后坐力单测
 node tools/self_nades.js                  # 投掷物单测
+npm run test:ai:flow                      # 既测独立回防，也跑固定种子的 5v5 长局
+npm run test:ai:flow -- --seed 42          # 复跑指定种子（默认 1；范围 0–4294967295）
+npm run test:ai:flow -- --retake-only      # 只测 A/B 回防、拆包及回合判定边界
 ```
+
+独立场景要求 CT 机器人在 A、B 两个包点分别完成有／无拆弹器的拆包。5v5 长局另测下包、
+交战、回合结算和移动异常；回防观测会列入报告，但不因某场自由对局没有出现回防机会而失败。
 
 ## 调试参数
 

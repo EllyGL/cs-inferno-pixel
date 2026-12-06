@@ -9,8 +9,8 @@
      3. per-bot distance travelled, 60 s stuck windows, falls below the map
         (pos.y < -3), frames with the body inside world solids
      4. grenades thrown (per team/type) and shots fired / kills / deaths
-   Usage:  node tools/self_ai_flow.js [--frames N] [--verbose]
-   Exit code 0 when the flow looks healthy, 1 otherwise. */
+   Usage:  node tools/self_ai_flow.js [--seed N] [--frames N] [--retake-only] [--verbose]
+   The full run also checks an isolated retake at each site. */
 
 'use strict';
 const fs = require('fs');
@@ -18,9 +18,23 @@ const path = require('path');
 const vm = require('vm');
 const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
-function argNum(name, def) { const i = argv.indexOf('--' + name); return i >= 0 && argv[i + 1] ? Number(argv[i + 1]) : def; }
-const FRAMES = argNum('frames', 12000);
 const VERBOSE = argv.includes('--verbose');
+const RETAKE_ONLY = argv.includes('--retake-only');
+const dt = 1 / 60;
+
+function uintArg(name, fallback, min, max) {
+  const i = argv.indexOf('--' + name);
+  if (i < 0) return fallback;
+  const raw = argv[i + 1] || '';
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < min || value > max) {
+    console.error(`--${name} must be an integer from ${min} to ${max}`);
+    process.exit(2);
+  }
+  return value;
+}
+const SEED = uintArg('seed', 1, 0, 0xffffffff);
+const FRAMES = uintArg('frames', 12000, 1, Number.MAX_SAFE_INTEGER);
 
 /* ------------------------------ fake WebGL ------------------------------ */
 function makeGL() {
@@ -93,53 +107,131 @@ function makeDocument() {
   return doc;
 }
 
-const sandbox = {
-  console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => { },
-  performance: { now: () => Date.now() },
-  requestAnimationFrame: () => 1, cancelAnimationFrame: () => { },
-  devicePixelRatio: 1, navigator: { userAgent: 'node-flow', language: 'zh-CN' },
-  location: { href: 'file:///index.html', reload() { } },
-  innerWidth: 1280, innerHeight: 720,
-  addEventListener() { }, removeEventListener() { },
-  matchMedia: () => ({ matches: false, addEventListener() { } }),
-  Promise, Math, Date, JSON, Object, Array, String, Number, Boolean, Error, Map, Set, WeakMap,
-  Float32Array, Uint8Array, Uint16Array, Int32Array, Float64Array, ArrayBuffer,
-  parseFloat, parseInt, isNaN, isFinite, encodeURIComponent, decodeURIComponent
-};
-sandbox.window = sandbox;
-sandbox.globalThis = sandbox;
-sandbox.self = sandbox;
-sandbox.document = makeDocument();
-const canvas = makeEl('canvas');
-canvas.id = 'view';
-canvas.getContext = (t) => (t === 'webgl' || t === 'experimental-webgl') ? makeGL() : null;
-sandbox.document.getElementById('view').getContext = canvas.getContext;
-sandbox.AudioContext = undefined;
-sandbox.webkitAudioContext = undefined;
-sandbox.CS_BOOT_ERRORS = [];
-const ctx = vm.createContext(sandbox);
+const FILES = ['core.js', 'render2d.js', 'audio.js', 'map.js', 'weapons.js', 'grenades.js', 'ai.js', 'hud.js', 'game.js'];
+const scripts = FILES.map(f => new vm.Script(fs.readFileSync(path.join(ROOT, 'src', f), 'utf8'), { filename: 'src/' + f }));
 
-const FILES = ['core.js', 'audio.js', 'map.js', 'weapons.js', 'grenades.js', 'ai.js', 'hud.js', 'game.js'];
-const loadErrors = [];
-for (const f of FILES) {
-  const p = path.join(ROOT, 'src', f);
-  if (!fs.existsSync(p)) { loadErrors.push('missing ' + f); continue; }
-  try { vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: 'src/' + f }); }
-  catch (e) { loadErrors.push('load ' + f + ': ' + (e && (e.stack || e))); }
+function bootMatch(seed) {
+  let rng = seed;
+  // 32-bit LCG: independent per VM, including seed 0. Never patch host Math.
+  const seededMath = Object.create(Math);
+  seededMath.random = () => ((rng = (Math.imul(1664525, rng) + 1013904223) >>> 0) / 0x100000000);
+  const loggedErrors = [];
+  const sandbox = {
+    console: Object.assign(Object.create(console), {
+      error(...args) { loggedErrors.push(args.map(arg => String(arg)).join(' ')); console.error(...args); }
+    }),
+    setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => { },
+    performance: { now: () => ((sandbox.CS && sandbox.CS.Game && sandbox.CS.Game.time) || 0) * 1000 },
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => { },
+    devicePixelRatio: 1, navigator: { userAgent: 'node-flow', language: 'zh-CN' },
+    location: { href: 'file:///index.html', reload() { } },
+    innerWidth: 1280, innerHeight: 720,
+    addEventListener() { }, removeEventListener() { },
+    matchMedia: () => ({ matches: false, addEventListener() { } }),
+    Math: seededMath,
+    document: makeDocument()
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.document.getElementById('view').getContext = (t) => (t === 'webgl' || t === 'experimental-webgl') ? makeGL() : null;
+  const ctx = vm.createContext(sandbox);
+  for (const script of scripts) script.runInContext(ctx);
+  const CS = sandbox.CS;
+  CS.Game.boot();
+  CS.Game.startMatch();
+  return { CS, loggedErrors };
 }
-const CS = sandbox.CS;
-if (!CS || !CS.Game) { console.error('FAIL: no CS.Game'); for (const e of loadErrors) console.error(e); process.exit(1); }
-if (!CS.Game.boot) { console.error('FAIL: CS.Game.boot missing'); process.exit(1); }
 
-/* -------------------------------- boot -------------------------------- */
-const runErrors = [];
-function safe(label, fn) { try { return fn(); } catch (e) { runErrors.push(label + ': ' + (e && (e.stack || e))); return null; } }
-safe('boot', () => CS.Game.boot());
-if (CS.Game.startMatch) safe('startMatch', () => CS.Game.startMatch());
+// A fresh match per site: eliminate the last T after the bomb is planted,
+// then tick the real AI, collision, defuse and scoring with one CT bot at spawn.
+function checkRetake(site, hasKit) {
+  const { CS, loggedErrors } = bootMatch(SEED);
+  const G = CS.Game;
+  const bot = G.actors.find(a => a.isBot && a.team === 'CT');
+  const lastT = G.actors.find(a => a.team === 'T');
+  for (const a of G.actors) {
+    a.alive = a === bot || a === lastT;
+    a.frozen = false;
+    a.hasBomb = false;
+  }
+  bot.hasKit = hasKit;
+  const center = CS.MAP.sites[site].center;
+  Object.assign(G.bomb, { planted: true, pos: { ...center, y: center.y + 0.05 }, timer: 40, beep: 0, carrier: null });
+  Object.assign(G.round, { phase: 'live', timer: 115, bombPlanted: true, bombTimer: G.bomb.timer });
+  const distance = () => CS.vdist(bot.pos, G.bomb.pos);
+  const start = distance();
+  // Remove the final opponent through the real damage path after planting.
+  G.damage(lastT, lastT.health + lastT.armor, { attacker: bot });
+  const liveAfterElimination = !lastT.alive && G.round.phase === 'live' && G.round.scoreCT === 0;
+  let closest = start;
+  let approachAt = null, useAt = null;
+  let progress = 0;
+  for (let i = 0; i <= 40 * 60 && G.round.phase === 'live'; i++) {
+    G.tick(dt);
+    if (!bot.alive) break;
+    closest = Math.min(closest, distance());
+    if (approachAt === null && distance() < 6) approachAt = G.time;
+    if (useAt === null && distance() < 1.7 && bot.intent.wantUse && G.round.defuseProgress > 0) useAt = G.time;
+    progress = Math.max(progress, G.round.defuseProgress);
+    if (VERBOSE && i % 300 === 0) {
+      const next = bot.ai.path?.[bot.ai.pathI];
+      console.log(`  site ${site} t=${G.time.toFixed(2)} pos=${JSON.stringify(bot.pos)} ` +
+        `mode=${bot.ai.mode} path=${bot.ai.pathI}/${bot.ai.path?.length ?? 0} next=${JSON.stringify(CS.MAP.nav.nodes[next])}`);
+    }
+  }
+  const errors = [...Object.keys(G._errSeen), ...loggedErrors];
+  const needed = hasKit ? 5 : 10;
+  const defuseTime = useAt === null ? null : G.time - useAt + dt;
+  const ok = liveAfterElimination && start >= 6 && approachAt !== null && useAt !== null && approachAt < useAt &&
+    progress > 0 && Math.abs(defuseTime - needed) <= 2 * dt && bot.alive &&
+    G.round.phase === 'end' && G.round.scoreCT === 1 && G.round.winner === 'CT' &&
+    G.round.reason === '炸弹已拆除' && G.bomb.timer > 0 && errors.length === 0;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  isolated site ${site} (${hasKit ? 'kit' : 'no kit'}): ` +
+    `${start.toFixed(2)}m -> ${closest.toFixed(2)}m; approached=${approachAt?.toFixed(2) ?? '-'}s; ` +
+    `use=${useAt?.toFixed(2) ?? '-'}s; defuse=${defuseTime?.toFixed(2) ?? '-'}s; ` +
+    `live after last T eliminated=${liveAfterElimination}; end=${G.round.reason || G.round.phase}; ` +
+    `errors=${errors.join(',') || 'none'}`);
+  if (VERBOSE) for (const error of Object.values(G._errSeen)) console.log(error);
+  return ok;
+}
 
+function checkEliminationBoundary(planted, lastTeam, blastKillsCT = false) {
+  const { CS: { Game: G }, loggedErrors } = bootMatch(SEED);
+  const ct = G.actors.find(a => a.isBot && a.team === 'CT');
+  const t = G.actors.find(a => a.team === 'T');
+  for (const a of G.actors) a.alive = a === ct || a === t;
+  const [victim, attacker] = lastTeam === 'T' ? [t, ct] : [ct, t];
+  Object.assign(G.round, { phase: 'live', timer: 115, bombPlanted: planted, bombTimer: planted ? dt : 0 });
+  const bombSpot = blastKillsCT ? ct.pos : victim.pos;
+  Object.assign(G.bomb, { planted, pos: { ...bombSpot, y: bombSpot.y + 0.05 }, timer: planted ? dt : 0, beep: 0, carrier: null });
+  G.damage(victim, victim.health + victim.armor, { attacker });
+  let timingOk = true;
+  if (planted && lastTeam === 'T') {
+    timingOk = G.round.phase === 'live' && G.round.scoreCT === 0 && G.round.scoreT === 0;
+    G.updateBomb(dt);
+  }
+  const expected = lastTeam === 'T' && !planted ? 'CT' : 'T';
+  const expectedReason = lastTeam === 'T' ? (planted ? '炸弹爆炸' : '恐怖分子被全部消灭') : '反恐精英被全部消灭';
+  const ok = timingOk && !victim.alive && G.round.phase === 'end' && G.round.winner === expected &&
+    G.round.reason === expectedReason && G.round.scoreCT === Number(expected === 'CT') &&
+    G.round.scoreT === Number(expected === 'T') && (!blastKillsCT || !ct.alive) &&
+    Object.keys(G._errSeen).length === 0 && loggedErrors.length === 0;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  eliminate last ${lastTeam} ${planted ? 'after' : 'before'} plant` +
+    `${blastKillsCT ? ' (blast hits last CT)' : ''}: ${G.round.reason}`);
+  return ok;
+}
+
+console.log(`=== AI OBJECTIVE FLOW TEST (seed=${SEED}) ===`);
+const isolatedPassed = [
+  checkRetake('A', true), checkRetake('A', false), checkRetake('B', true), checkRetake('B', false),
+  checkEliminationBoundary(false, 'T'), checkEliminationBoundary(true, 'CT'),
+  checkEliminationBoundary(true, 'T'), checkEliminationBoundary(true, 'T', true)
+].every(Boolean);
+if (RETAKE_ONLY) process.exit(isolatedPassed ? 0 : 1);
+
+const { CS, loggedErrors } = bootMatch(SEED);
 const G = CS.Game;
-if (!G.actors || !G.actors.length) { console.error('FAIL: no actors after boot/startMatch'); process.exit(1); }
-const dt = 1 / 60;
+const runErrors = [];
 const actorStat = new Map();
 function nadeTotal(a) {
   const g = a.grenades || {};
@@ -168,7 +260,7 @@ let roundsEnded = 0, roundLog = [];
 let plants = 0, plantLog = [];
 let defusesCompleted = 0, ctRetakeRounds = 0;
 let maxDefuseProgress = 0, maxPlantProgress = 0;
-let defuseAttemptFrames = 0, ctNearBombFrames = 0, ctNearBombAfterPlant = 0;
+let defuseAttemptFrames = 0, ctNearBombFrames = 0, maxCTNearBomb = 0;
 let plantedThisRound = false, defusedThisRound = false, retakeThisRound = false;
 let lastPhase = G.round ? G.round.phase : '?';
 let lastPlanted = !!(G.round && G.round.bombPlanted);
@@ -188,6 +280,10 @@ function trackFrame() {
   /* round transitions */
   if (r.phase !== lastPhase) {
     if (lastPhase === 'live' && r.phase === 'end') {
+      if (r.winner === 'CT' && r.reason === '炸弹已拆除') {
+        defusesCompleted++;
+        defusedThisRound = true;
+      }
       roundsEnded++;
       if (roundLog.length < 40) {
         roundLog.push({
@@ -209,26 +305,23 @@ function trackFrame() {
     plantedThisRound = true;
     lastBombPos = (G.bomb && G.bomb.pos) ? { x: G.bomb.pos.x, y: G.bomb.pos.y, z: G.bomb.pos.z } : null;
     if (plantLog.length < 40) plantLog.push({ round: r.num, t: Math.round(G.time), pos: lastBombPos });
-    ctNearBombAfterPlant = 0;
     maxDefuseProgress = 0;
   }
   lastPlanted = !!r.bombPlanted;
   if (r.plantProgress > maxPlantProgress) maxPlantProgress = r.plantProgress;
-  if (r.defuseProgress > maxDefuseProgress) {
-    maxDefuseProgress = r.defuseProgress;
-    if (maxDefuseProgress >= 0.99) { defusesCompleted++; defusedThisRound = true; }
-  }
+  if (r.defuseProgress > maxDefuseProgress) maxDefuseProgress = r.defuseProgress;
 
   /* CT retake / defuse behaviour after a plant */
-  if (r.bombPlanted && lastBombPos) {
+  if (r.phase === 'live' && r.bombPlanted && lastBombPos) {
     let near = 0;
     for (const a of G.actors) {
-      if (!a.alive || a.team !== 'CT') continue;
-      const d = Math.hypot(a.pos.x - lastBombPos.x, a.pos.z - lastBombPos.z);
-      if (d < 6) { near++; ctNearBombFrames++; retakeThisRound = true; }
+      if (!a.alive || !a.isBot || a.team !== 'CT') continue;
+      const d = CS.vdist(a.pos, lastBombPos);
+      if (d < 6) near++;
       if (d < 1.7 && a.intent && a.intent.wantUse) defuseAttemptFrames++;
     }
-    if (near > ctNearBombAfterPlant) ctNearBombAfterPlant = near;
+    if (near > 0) { ctNearBombFrames++; retakeThisRound = true; }
+    maxCTNearBomb = Math.max(maxCTNearBomb, near);
   }
 
   /* per actor */
@@ -311,8 +404,9 @@ for (let i = 0; i < FRAMES; i++) {
 const simSeconds = G.time || (FRAMES * dt);
 
 /* ------------------------------- report ------------------------------- */
-console.log('=== AI OBJECTIVE FLOW TEST ===');
-console.log('frames=' + FRAMES + '  simulated=' + Math.round(simSeconds) + 's  wall=' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
+console.log('frames=' + FRAMES + '  simulated=' + Math.round(simSeconds) + 's' +
+  (VERBOSE ? '  wall=' + ((Date.now() - t0) / 1000).toFixed(1) + 's' : ''));
+console.log('Long-match CT proximity is diagnostic; the isolated scenarios are the retake assertions.');
 console.log('round: num=' + (G.round ? G.round.num : '?') + ' phase=' + (G.round ? G.round.phase : '?') +
   ' timer=' + (G.round ? (G.round.timer || 0).toFixed(1) : '?') +
   ' score T:' + (G.round ? G.round.scoreT : '?') + ' CT:' + (G.round ? G.round.scoreCT : '?'));
@@ -323,9 +417,9 @@ for (const l of roundLog) {
 }
 console.log('plants: ' + plants + (plantLog.length ? '  latest=' + JSON.stringify(plantLog[plantLog.length - 1]) : ''));
 console.log('max plantProgress: ' + maxPlantProgress.toFixed(2) + '   max defuseProgress: ' + maxDefuseProgress.toFixed(2) +
-  '   defuses completed: ' + defusesCompleted + '   rounds where CT reached bomb (<6m): ' + ctRetakeRounds);
-console.log('defuse attempts (frames CT<1.7m with wantUse): ' + defuseAttemptFrames +
-  '   CT frames near bomb (<6m): ' + ctNearBombFrames + '   CT max simultaneously near bomb: ' + ctNearBombAfterPlant);
+  '   defuses completed: ' + defusesCompleted + '   completed rounds with CT bot <6m from bomb: ' + ctRetakeRounds);
+console.log('defuse attempts (CT bot-frames <1.7m with wantUse): ' + defuseAttemptFrames +
+  '   frames with CT bot <6m: ' + ctNearBombFrames + '   max CT bots simultaneously near bomb: ' + maxCTNearBomb);
 console.log('shots: ' + shotsTotal + '   grenades thrown: T=' + (nadeByTeam.T || 0) + ' CT=' + (nadeByTeam.CT || 0) +
   '  byType=' + JSON.stringify(nadeByType));
 console.log('player damage taken: ' + Math.round(playerDamageTaken) + '   player alive=' + (G.player ? G.player.alive : '?'));
@@ -358,7 +452,8 @@ for (const r of rows) {
     ' falls=' + r.below + ' insideSolid=' + r.inside + ' 60sWindows=' + JSON.stringify(r.windows));
 }
 console.log('kills: T=' + (killsByTeam.T || 0) + ' CT=' + (killsByTeam.CT || 0));
-const ctKills = (killsByTeam.CT || 0);
+for (const [label, error] of Object.entries(G._errSeen)) runErrors.push(label + ': ' + error);
+for (const error of loggedErrors) runErrors.push(error);
 console.log('stuck bots (a 60s alive window with <2m travelled): ' + (stuckBots.length ? stuckBots.join(', ') : 'none'));
 if (CS.AI && CS.AI.debugInfo) {
   const dbg = CS.AI.debugInfo();
@@ -371,18 +466,16 @@ if (VERBOSE) {
 const fellBelow = rows.some(r => r.below > 0);
 const inside = rows.some(r => r.inside > 3);
 const fights = (killsByTeam.T || 0) + (killsByTeam.CT || 0) > 0 || shotsTotal > 0;
-const objectivesOk = plants > 0 && roundsEnded > 0;
 const checks = [
-  ['rounds end and score changes', roundsEnded > 0],
+  ['rounds end and score changes', roundsEnded > 0 && G.round.scoreT + G.round.scoreCT > 0],
   ['T bots plant the bomb', plants > 0],
-  ['CT bots retake toward bomb (<6m)', ctRetakeRounds > 0 || ctNearBombFrames > 0 || maxDefuseProgress > 0],
   ['bots fight (shots/kills > 0)', fights],
   ['no bot falls below map (y<-3)', !fellBelow],
   ['no bot stuck inside solids', !inside],
   ['no per-bot 60s travel <2m (stuck)', stuckBots.length === 0],
   ['zero sim exceptions', simErrors === 0 && runErrors.length === 0]
 ];
-let pass = true;
+let pass = isolatedPassed;
 console.log('');
 for (const [name, ok] of checks) {
   console.log((ok ? 'PASS  ' : 'FAIL  ') + name);

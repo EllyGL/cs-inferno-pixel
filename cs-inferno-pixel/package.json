@@ -22,6 +22,7 @@
     "test:hud": "node tools/self_hud.js",
     "test:audio": "node tools/self_audio.js",
     "test:ai": "node tools/self_ai.js",
+    "test:ai:flow": "node tools/self_ai_flow.js",
     "map:dump": "node tools/headless.js --frames 5 --map"
   }
 }
