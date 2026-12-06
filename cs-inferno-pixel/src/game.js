@@ -816,7 +816,7 @@ var Game = CS.Game = {
       }
     } catch (e) { this._safe('damage.feedback', function () { throw e; }); }
 
-    this.checkTeamElim();
+    if (!opts.deferTeamElim) this.checkTeamElim();
     return dmg;
   },
 
@@ -863,7 +863,8 @@ var Game = CS.Game = {
   checkTeamElim: function () {
     var r = this.round;
     if (r.phase !== 'live' || r.matchOver) return;
-    if (this.teamAlive('T') === 0) this.endRound('CT', '恐怖分子被全部消灭');
+    // After planting, eliminating T does not neutralize the bomb.
+    if (!r.bombPlanted && this.teamAlive('T') === 0) this.endRound('CT', '恐怖分子被全部消灭');
     else if (this.teamAlive('CT') === 0) this.endRound('T', '反恐精英被全部消灭');
   },
 
@@ -880,7 +881,8 @@ var Game = CS.Game = {
       var falloff = Math.pow(1 - d / radius, 1.35);
       var dmg = maxDmg * falloff * (los ? 1 : 0.45);
       if (dmg < 1) continue;
-      this.damage(a, dmg, { attacker: attacker, weaponName: opts.weaponName || 'HE Grenade', isExplosion: true, dir: CS.vnorm(CS.vsub(a.pos, pos)) });
+      this.damage(a, dmg, { attacker: attacker, weaponName: opts.weaponName || 'HE Grenade',
+        isExplosion: true, dir: CS.vnorm(CS.vsub(a.pos, pos)), deferTeamElim: opts.deferTeamElim });
     }
     // shake by distance for player
     if (this.player) {
@@ -994,8 +996,9 @@ var Game = CS.Game = {
         }
       } else { r.defuseProgress = 0; }
       if (this.bomb.timer <= 0) {
-        // explosion damage
-        this.applyExplosion(this.bomb.pos, { radius: 12, damage: 220, attacker: this.bomb.planter || null, weaponName: 'C4' });
+        // The blast, not a casualty from it, decides this round.
+        this.applyExplosion(this.bomb.pos, { radius: 12, damage: 220, attacker: this.bomb.planter || null,
+          weaponName: 'C4', deferTeamElim: true });
         this.endRound('T', '炸弹爆炸');
         return;
       }
