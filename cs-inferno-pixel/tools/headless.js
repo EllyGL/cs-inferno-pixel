@@ -1,5 +1,5 @@
 /* tools/headless.js — run the whole game logic under Node with fake DOM/WebGL.
-   Usage:  node tools/headless.js [--frames N] [--verbose] [--map]
+   Usage:  node tools/headless.js [--frames N] [--verbose] [--map] [--strict]
    Prints boot errors, simulation state, and any runtime exceptions with stacks. */
 'use strict';
 const fs = require('fs');
@@ -12,6 +12,7 @@ function argNum(name, def) { const i = argv.indexOf('--' + name); return i >= 0 
 const FRAMES = argNum('frames', 240);
 const VERBOSE = argv.includes('--verbose');
 const DUMPMAP = argv.includes('--map');
+const STRICT = argv.includes('--strict');
 
 /* ---------------- fake WebGL ---------------- */
 function makeGL() {
@@ -133,6 +134,7 @@ const CS = sandbox.CS;
 if (!CS) { console.error('FATAL: no CS namespace'); process.exit(1); }
 
 if (DUMPMAP) {
+  if (STRICT && loadFailed) process.exit(2);
   fs.writeFileSync(path.join(ROOT, 'tools', 'map.json'), JSON.stringify(CS.MAP, null, 1));
   console.log('[map] dumped tools/map.json  solids=' + (CS.MAP.solids || []).length + ' navNodes=' + ((CS.MAP.nav || {}).nodes || []).length);
   process.exit(0);
@@ -416,6 +418,18 @@ console.log('audit:\n  ' + audit.join('\n  '));
 if (life.length) console.log('lifecycle:\n  ' + life.join('\n  '));
 if (CS.AI && CS.AI.debugInfo) guard('ai.debug', () => console.log('ai: ' + JSON.stringify(CS.AI.debugInfo()).slice(0, 400)));
 const allErr = errors.concat(stateErrors);
+if (STRICT) {
+  if (loadFailed) allErr.push('one or more game modules failed to load');
+  if (fakeGame || !started || !CS.Game.player) allErr.push('real game did not start');
+  for (const e of sandbox.__CS_BOOT_ERRORS || []) allErr.push('page boot: ' + e);
+  for (const [label, e] of Object.entries(CS.Game._errSeen || {})) allErr.push(label + ': ' + e);
+  for (const finding of conformance.concat(audit)) {
+    if (!finding.startsWith('OK ')) allErr.push(finding);
+  }
+  for (const finding of probes.concat(life)) {
+    if (finding.startsWith('!! FAIL')) allErr.push(finding);
+  }
+}
 if (allErr.length) {
   console.error('\n!!! ' + allErr.length + ' RUNTIME ERRORS');
   for (const e of allErr.slice(0, 8)) console.error('---\n' + e);

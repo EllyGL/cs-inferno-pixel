@@ -13,12 +13,12 @@ const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]
 const external = [...html.matchAll(/<script[^>]+src=/g)];
 console.log('file size: ' + (Buffer.byteLength(html) / 1024).toFixed(1) + ' KB');
 console.log('inline script blocks: ' + blocks.length + '  external script tags: ' + external.length);
-const required = ['core.js', 'audio.js', 'map.js', 'weapons.js', 'grenades.js', 'ai.js', 'hud.js', 'game.js'];
+const required = ['core.js', 'render2d.js', 'audio.js', 'map.js', 'weapons.js', 'grenades.js', 'ai.js', 'hud.js', 'game.js'];
 let ok = true;
 for (const mod of required) {
-  const found = html.indexOf('===== src/' + mod + ' =====');
-  console.log((found >= 0 ? 'OK   ' : 'MISS ') + mod);
-  if (found < 0) ok = false;
+  const found = blocks.some(block => block.startsWith('\n/* ===== src/' + mod + ' ===== */\n'));
+  console.log((found ? 'OK   ' : 'MISS ') + mod);
+  if (!found) ok = false;
 }
 // parse each block
 let parseErr = 0;
@@ -34,5 +34,5 @@ if (/type="module"/.test(html)) bad.push('ES module script');
 if (/\bimport\s+.*from\s+['"]/.test(html)) bad.push('import statement');
 if (/<link[^>]+href=/.test(html)) bad.push('external stylesheet/link');
 console.log('external dependency issues: ' + (bad.length ? bad.join('; ') : 'none'));
-if (!ok || parseErr || bad.length) process.exit(2);
+if (!ok || parseErr || external.length || bad.length) process.exit(2);
 console.log('BUNDLE OK');

@@ -1,0 +1,48 @@
+name: Game CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Build and regression (Node 24)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cs-inferno-pixel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Rebuild and check tracked artifacts
+        run: |
+          git ls-files --error-unmatch -- cs_inferno.html tools/map.json
+          npm run build
+          npm run check
+          npm run map:dump -- --strict
+          git diff --exit-code -- cs_inferno.html tools/map.json
+      - name: Run game and module smoke tests
+        run: |
+          npm test -- --strict
+          npm run test:weapons
+          npm run test:nades
+          npm run test:hud
+          npm run test:audio
+          npm run test:ai
+      - name: Run CT retake and round-resolution scenarios
+        run: npm run test:ai:flow -- --retake-only
+      - name: Run seeded full-match simulations
+        run: |
+          npm run test:ai:flow -- --seed 1
+          npm run test:ai:flow -- --seed 42
